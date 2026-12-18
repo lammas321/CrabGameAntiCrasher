@@ -1,0 +1,317 @@
+﻿<Project>
+	<!--
+		The build steps every mod shares. This file is the same in all of them, so update it by copying over a newer one.
+		Anything specific to your mod belongs in your .csproj instead.
+	-->
+
+	<PropertyGroup>
+		<TargetFramework>netstandard2.1</TargetFramework>
+		<LangVersion>latest</LangVersion>
+
+		<GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+		<Nullable>disable</Nullable>
+
+		<!-- Trim the path to just include the project in stack traces -->
+		<PathMap>$(MSBuildProjectDirectory)\=./</PathMap>
+
+		<!-- Lets Visual Studio's run options work when nothing changed since the last build -->
+		<DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
+	</PropertyGroup>
+
+	<PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+		<DebugSymbols>true</DebugSymbols>
+		<DebugType>embedded</DebugType>
+	</PropertyGroup>
+
+	<PropertyGroup Condition="'$(Configuration)' == 'Release'">
+		<DebugSymbols>false</DebugSymbols>
+		<DebugType>none</DebugType>
+	</PropertyGroup>
+
+
+	<!-- What the mod is: Plugin, or Patcher for one that changes assemblies before the game uses them -->
+	<PropertyGroup>
+		<ModType Condition="'$(ModType)' == ''">Plugin</ModType>
+		<ModFolder Condition="'$(ModType)' == 'Plugin'">plugins</ModFolder>
+		<ModFolder Condition="'$(ModType)' == 'Patcher'">patchers</ModFolder>
+	</PropertyGroup>
+
+
+	<!-- Folders -->
+	<PropertyGroup>
+		<ProfileDir Condition="'$(ProfileDir)' == ''">$(AppData)/r2modmanPlus-local/CrabGame/profiles/Default</ProfileDir>
+		<UnhollowedDir Condition="'$(UnhollowedDir)' == ''">$(ProfileDir)/BepInEx/unhollowed</UnhollowedDir>
+
+		<!-- The name Thunderstore and r2modman give the mod, such as lammas123-CrabDevKit -->
+		<PackageName Condition="'$(PackageName)' == ''">$(AssemblyName.Replace('.', '-'))</PackageName>
+		<InstallDir Condition="'$(InstallDir)' == ''">$(ProfileDir)/BepInEx/$(ModFolder)/$(PackageName)</InstallDir>
+
+		<PackageConfiguration Condition="'$(PackageConfiguration)' == ''">Release</PackageConfiguration>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<Compile Remove="Thunderstore/**" />
+		<EmbeddedResource Remove="Thunderstore/**" />
+		<None Remove="Thunderstore/*.zip" />
+
+		<!-- These are in the solution's Solution Items folder instead -->
+		<None Remove=".editorconfig;.gitignore;NuGet.Config;Build/**" />
+	</ItemGroup>
+
+
+	<!-- Packages -->
+	<ItemGroup>
+		<PackageReference Include="BepInEx.AssemblyPublicizer.MSBuild" PrivateAssets="all" Version="0.4.1">
+			<!-- Suppress CS0436: AssemblyPublicizer IgnoresAccessChecksToAttribute conflicts with MonoMod.Utils, this is safe to ignore -->
+			<NoWarn>$(NoWarn);CS0436</NoWarn>
+		</PackageReference>
+
+		<PackageReference Include="BepInEx.PluginInfoProps" Version="2.1.0" />
+
+		<PackageReference Include="BepInEx.IL2CPP" Version="6.0.0-pre.1" />
+		<PackageReference Include="BepInEx.Preloader.Core" Version="6.0.0-pre.1" />
+
+		<!-- Harmony comes with BepInEx.IL2CPP -->
+		<Publicize Include="0Harmony" />
+	</ItemGroup>
+
+
+	<!-- Game assemblies: the GameReferences in your .csproj -->
+	<ItemGroup>
+		<Reference Include="@(GameReference)">
+			<HintPath>$(UnhollowedDir)/%(Identity).dll</HintPath>
+		</Reference>
+	</ItemGroup>
+
+
+	<!-- Other mods: your own build from $(ModProjectsDir) if there is one, otherwise the copy installed in the profile -->
+	<ItemGroup>
+		<ModReference Update="@(ModReference)">
+			<Package>$([System.String]::Copy('%(Identity)').Replace('.', '-'))</Package>
+			<Folder>$(ModProjectsDir)/$([System.IO.Path]::GetExtension('%(Identity)').TrimStart('.'))</Folder>
+		</ModReference>
+		<ModReference Update="@(ModReference)">
+			<Path>$(ProfileDir)/BepInEx/plugins/%(Package)/%(Identity).dll</Path>
+		</ModReference>
+		<ModReference Update="@(ModReference)" Condition="'$(ModProjectsDir)' != ''">
+			<Path Condition="Exists('%(Folder)/bin/Release/netstandard2.1/%(Identity).dll')">%(Folder)/bin/Release/netstandard2.1/%(Identity).dll</Path>
+			<Path Condition="Exists('%(Folder)/bin/$(Configuration)/netstandard2.1/%(Identity).dll')">%(Folder)/bin/$(Configuration)/netstandard2.1/%(Identity).dll</Path>
+			<Analyzer Condition="Exists('%(Folder)/Analyzers/bin/Release/netstandard2.0/%(Identity).Analyzers.dll')">%(Folder)/Analyzers/bin/Release/netstandard2.0/%(Identity).Analyzers.dll</Analyzer>
+			<Analyzer Condition="Exists('%(Folder)/Analyzers/bin/$(Configuration)/netstandard2.0/%(Identity).Analyzers.dll')">%(Folder)/Analyzers/bin/$(Configuration)/netstandard2.0/%(Identity).Analyzers.dll</Analyzer>
+		</ModReference>
+
+		<Reference Include="@(ModReference)">
+			<HintPath>%(Path)</HintPath>
+		</Reference>
+		<Analyzer Include="@(ModReference->'%(Analyzer)')" />
+	</ItemGroup>
+
+
+	<!-- Checks -->
+	<Target Name="CheckSetup" BeforeTargets="ResolveAssemblyReferences">
+		<Error Condition="'$(ModFolder)' == ''" Text="ModType is '$(ModType)', but it has to be Plugin or Patcher." />
+		<Error Condition="!Exists('$(UnhollowedDir)/Assembly-CSharp.dll')"
+			   Text="Couldn't find the game's assemblies in $(UnhollowedDir). Check that ProfileDir is your r2modman profile, and start the game with BepInEx once so it makes them." />
+		<Error Condition="'@(GameReference)' != '' And !Exists('$(UnhollowedDir)/%(GameReference.Identity).dll')"
+			   Text="The game has no assembly named %(GameReference.Identity). Check the name against the files in $(UnhollowedDir)." />
+		<Error Condition="'@(ModReference)' != '' And !Exists('%(ModReference.Path)')"
+			   Text="Couldn't find %(ModReference.Identity), which this mod uses. Install %(ModReference.Package) in the profile $(ProfileDir) with r2modman." />
+	</Target>
+
+
+	<!-- Building -->
+
+	<!-- Publicizing swaps out references, so Visual Studio has to list them before that or it shows a warning on each one -->
+	<Target Name="ListReferencesBeforePublicizing" BeforeTargets="Publicize" DependsOnTargets="ResolveAssemblyReferencesDesignTime" Condition="'$(DesignTimeBuild)' == 'true'" />
+
+	<Target Name="ClearReferenceCopyLocalPaths" AfterTargets="ResolveAssemblyReferences">
+		<ItemGroup>
+			<ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" />
+		</ItemGroup>
+	</Target>
+
+	<!--
+		Makes BuildInfo.VERSION, which tells builds of the same version apart in logs:
+		1.2.0 without git, 1.2.0+3fa2b1c with it, and 1.2.0+3fa2b1c.modified with changes that aren't committed.
+	-->
+	<Target Name="FindUncommittedChanges" BeforeTargets="WriteBuildInfo" DependsOnTargets="InitializeSourceControlInformation">
+		<Exec Command="git status --porcelain -- ."
+			  Condition="'$(SourceRevisionId)' != '' And '$(DesignTimeBuild)' != 'true'"
+			  WorkingDirectory="$(MSBuildProjectDirectory)"
+			  ConsoleToMSBuild="true"
+			  StandardOutputImportance="low"
+			  StandardErrorImportance="low"
+			  IgnoreExitCode="true">
+			<Output TaskParameter="ConsoleOutput" PropertyName="GitStatus" />
+			<Output TaskParameter="ExitCode" PropertyName="GitStatusExitCode" />
+		</Exec>
+	</Target>
+
+	<Target Name="WriteBuildInfo" BeforeTargets="BeforeCompile;CoreCompile" DependsOnTargets="InitializeSourceControlInformation">
+		<PropertyGroup>
+			<BuildVersion>$(Version)</BuildVersion>
+			<BuildVersion Condition="'$(SourceRevisionId)' != ''">$(Version)+$(SourceRevisionId.Substring(0, 7))</BuildVersion>
+			<BuildVersion Condition="'$(GitStatusExitCode)' == '0' And '$(GitStatus)' != ''">$(BuildVersion).modified</BuildVersion>
+			<BuildInfoFile>$(IntermediateOutputPath)BuildInfo.g.cs</BuildInfoFile>
+		</PropertyGroup>
+
+		<WriteLinesToFile File="$(BuildInfoFile)"
+						  Condition="'$(DesignTimeBuild)' != 'true' Or !Exists('$(BuildInfoFile)')"
+						  Lines="namespace $(RootNamespace) { internal static class BuildInfo { internal const string VERSION = &quot;$(BuildVersion)&quot;%3B } }"
+						  Overwrite="true"
+						  WriteOnlyWhenDifferent="true" />
+
+		<ItemGroup>
+			<Compile Include="$(BuildInfoFile)" />
+			<FileWrites Include="$(BuildInfoFile)" />
+		</ItemGroup>
+	</Target>
+
+
+	<!-- Other projects that ship with this one: the PackagedProjects in your .csproj, which are installed and packaged along with it -->
+	<Target Name="RestorePackagedProjects" Condition="'@(PackagedProject)' != ''">
+		<MSBuild Projects="@(PackagedProject)" Targets="Restore" Properties="MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" RemoveProperties="IsImplicitlyTriggeredBuild" />
+	</Target>
+
+
+	<!-- Installing and playing: only run when asked for, with -t:Install or -t:Play -->
+	<Target Name="Install" DependsOnTargets="Build;RestorePackagedProjects;CopyToProfile">
+		<MSBuild Projects="@(PackagedProject)" Targets="Install" RemoveProperties="IsImplicitlyTriggeredBuild" />
+	</Target>
+
+	<!-- Lists the files it copies, so the next time can remove the ones the mod no longer ships and leave everything else alone -->
+	<Target Name="CopyToProfile" DependsOnTargets="Build">
+		<PropertyGroup>
+			<InstalledFilesList>$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)InstalledFiles.txt</InstalledFilesList>
+
+			<PluginsInstallDir>$(ProfileDir)/BepInEx/plugins/$(PackageName)</PluginsInstallDir>
+			<PluginsInstallDir Condition="'$(ModFolder)' == 'plugins'">$(InstallDir)</PluginsInstallDir>
+			<PluginsInstallDir>$([MSBuild]::NormalizeDirectory('$(PluginsInstallDir)'))</PluginsInstallDir>
+
+			<PatchersInstallDir>$(ProfileDir)/BepInEx/patchers/$(PackageName)</PatchersInstallDir>
+			<PatchersInstallDir Condition="'$(ModFolder)' == 'patchers'">$(InstallDir)</PatchersInstallDir>
+			<PatchersInstallDir>$([MSBuild]::NormalizeDirectory('$(PatchersInstallDir)'))</PatchersInstallDir>
+		</PropertyGroup>
+
+		<ReadLinesFromFile File="$(InstalledFilesList)">
+			<Output TaskParameter="Lines" ItemName="PreviouslyInstalled" />
+		</ReadLinesFromFile>
+
+		<ItemGroup>
+			<PluginFile Include="$(TargetPath)" Condition="'$(ModFolder)' == 'plugins'" />
+			<PluginFile Include="$(MSBuildProjectDirectory)/Thunderstore/BepInEx/plugins/**" />
+			<PatcherFile Include="$(TargetPath)" Condition="'$(ModFolder)' == 'patchers'" />
+			<PatcherFile Include="$(MSBuildProjectDirectory)/Thunderstore/BepInEx/patchers/**" />
+
+			<Installed Include="@(PluginFile->'$(PluginsInstallDir)%(RecursiveDir)%(Filename)%(Extension)')" />
+			<Installed Include="@(PatcherFile->'$(PatchersInstallDir)%(RecursiveDir)%(Filename)%(Extension)')" />
+
+			<!-- Files from another profile's install aren't in these folders, so they're left alone -->
+			<InProfile Include="$(PluginsInstallDir)**;$(PatchersInstallDir)**" />
+			<NotInProfile Include="@(PreviouslyInstalled)" Exclude="@(InProfile)" />
+			<NoLongerShipped Include="@(PreviouslyInstalled)" Exclude="@(Installed);@(NotInProfile)" />
+		</ItemGroup>
+
+		<Copy SourceFiles="@(PluginFile)" DestinationFiles="@(PluginFile->'$(PluginsInstallDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+		<Copy SourceFiles="@(PatcherFile)" DestinationFiles="@(PatcherFile->'$(PatchersInstallDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+		<Delete Files="@(NoLongerShipped)" />
+		<WriteLinesToFile File="$(InstalledFilesList)" Lines="@(Installed)" Overwrite="true" />
+
+		<Message Importance="high" Text="Installed $(Product) $(BuildVersion) into $(InstallDir)" />
+		<Message Importance="high" Condition="'@(NoLongerShipped)' != ''" Text="Removed %(NoLongerShipped.Identity), which $(Product) no longer ships" />
+	</Target>
+
+	<Target Name="Play" DependsOnTargets="Install">
+		<Exec Command="start &quot;&quot; steam://rungameid/1782210" />
+	</Target>
+
+
+	<!-- Packaging for Thunderstore: only run when asked for, with -t:Package -->
+	<Target Name="BuildForPackage" DependsOnTargets="Build" Returns="@(BuiltForPackage)">
+		<ItemGroup>
+			<BuiltForPackage Include="$(TargetPath)" Product="$(Product)" ProductVersion="$(Version)" BuildVersion="$(BuildVersion)" ModFolder="$(ModFolder)" />
+			<BuiltForPackage Condition="$(BuildVersion.EndsWith('.modified'))" IsModified="true" />
+		</ItemGroup>
+	</Target>
+
+	<Target Name="Package" DependsOnTargets="RestorePackagedProjects">
+		<PropertyGroup>
+			<ThunderstoreDir>$(MSBuildProjectDirectory)/Thunderstore</ThunderstoreDir>
+			<PackageDir>$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)Thunderstore</PackageDir>
+			<PackageFile>$(ThunderstoreDir)/$(Product).zip</PackageFile>
+
+			<!-- The SHA-256 of the template's Thunderstore/icon.png -->
+			<PlaceholderIconHash>a8ff986a6a49b8aaa250b1970a6d42a74aec34e77f927b72ce54c4f420cde132</PlaceholderIconHash>
+		</PropertyGroup>
+
+		<Error Condition="!Exists('$(ThunderstoreDir)/manifest.json')" Text="Thunderstore needs a manifest.json, add one to $(ThunderstoreDir)." />
+		<Error Condition="!Exists('$(ThunderstoreDir)/icon.png')" Text="Thunderstore needs a 256x256 icon.png, add one to $(ThunderstoreDir)." />
+		<Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('$(ThunderstoreDir)/icon.png')), 'IHDR\x00\x00\x01\x00\x00\x00\x01\x00'))"
+			   Text="Thunderstore needs icon.png to be a PNG that's exactly 256x256, resize the one in $(ThunderstoreDir)." />
+		<Error Condition="!Exists('$(MSBuildProjectDirectory)/README.md')" Text="Thunderstore needs a README.md, add one to $(MSBuildProjectDirectory)." />
+
+		<PropertyGroup>
+			<Manifest>$([System.IO.File]::ReadAllText('$(ThunderstoreDir)/manifest.json'))</Manifest>
+			<Manifest>$([System.Text.RegularExpressions.Regex]::Replace($(Manifest), '"version_number":\s*"[^"]*"', '"version_number": "$(Version)"'))</Manifest>
+
+			<!-- Thunderstore knows the author already, but r2modman needs it to import the .zip over an installed version -->
+			<Author>$(PackageName.Split('-')[0])</Author>
+			<Manifest Condition="$(PackageName.Contains('-')) And !$(Manifest.Contains('&quot;author&quot;'))">$([System.Text.RegularExpressions.Regex]::Replace($(Manifest), '(\s*)"version_number"', '$1"author": "$(Author)",$1"version_number"'))</Manifest>
+
+			<Changelog Condition="Exists('$(MSBuildProjectDirectory)/CHANGELOG.md')">$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/CHANGELOG.md'))</Changelog>
+			<ChangelogVersion>$([System.Text.RegularExpressions.Regex]::Match($(Changelog), '(?m)^#+\s*v?([\d.]+)').Groups[1].Value)</ChangelogVersion>
+		</PropertyGroup>
+
+		<GetFileHash Files="$(ThunderstoreDir)/icon.png" Algorithm="SHA256" HashEncoding="hex">
+			<Output TaskParameter="Hash" PropertyName="IconHash" />
+		</GetFileHash>
+
+		<Warning Condition="'$(IconHash)' == '$(PlaceholderIconHash)'" Text="icon.png is still the template's, replace it with your mod's own." />
+		<Warning Condition="$(Manifest.Contains('What your mod does, in one sentence.'))" Text="The description in manifest.json is still the template's, replace it with what your mod does." />
+		<Warning Condition="$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/README.md').Contains('This is the page people see on Thunderstore.'))"
+				 Text="README.md is still the template's, replace it with what your mod does." />
+		<Warning Condition="'$(ChangelogVersion)' != '$(Version)'" Text="The newest version in CHANGELOG.md is '$(ChangelogVersion)', but this is $(Version)." />
+		<Warning Condition="'@(ModReference)' != '' And '%(ModReference.Optional)' != 'true' And !$(Manifest.Contains('&quot;%(ModReference.Package)-'))"
+				 Text="manifest.json doesn't list %(ModReference.Package) as a dependency. Add it, or mark its ModReference as Optional=&quot;true&quot;." />
+
+		<MSBuild Projects="$(MSBuildProjectFullPath);@(PackagedProject)" Targets="BuildForPackage" Properties="Configuration=$(PackageConfiguration)" RemoveProperties="IsImplicitlyTriggeredBuild">
+			<Output TaskParameter="TargetOutputs" ItemName="PackagedAssembly" />
+		</MSBuild>
+
+		<Error Condition="'%(PackagedAssembly.ProductVersion)' != '$(Version)'"
+			   Text="%(PackagedAssembly.Product) is version %(PackagedAssembly.ProductVersion), but $(Product) is $(Version). They ship together, so give them the same version." />
+		<Warning Condition="'%(PackagedAssembly.IsModified)' == 'true'"
+				 Text="%(PackagedAssembly.Product) has changes that aren't committed, so this package is %(PackagedAssembly.BuildVersion). Commit them and package it again before releasing." />
+
+		<ItemGroup>
+			<PackagedFile Include="$(ThunderstoreDir)/**" Exclude="$(ThunderstoreDir)/*.zip;$(ThunderstoreDir)/manifest.json;$(ThunderstoreDir)/categories.txt" />
+			<PackagedDocument Include="$(MSBuildProjectDirectory)/README.md;$(MSBuildProjectDirectory)/CHANGELOG.md" />
+		</ItemGroup>
+
+		<RemoveDir Directories="$(PackageDir)" />
+		<Copy SourceFiles="@(PackagedFile)" DestinationFiles="@(PackagedFile->'$(PackageDir)/%(RecursiveDir)%(Filename)%(Extension)')" />
+		<Copy SourceFiles="@(PackagedDocument)" DestinationFolder="$(PackageDir)" Condition="Exists('%(FullPath)')" />
+		<Copy SourceFiles="@(PackagedAssembly)" DestinationFiles="@(PackagedAssembly->'$(PackageDir)/BepInEx/%(ModFolder)/%(Filename)%(Extension)')" />
+		<WriteLinesToFile File="$(PackageDir)/manifest.json" Lines="$([MSBuild]::Escape($(Manifest)))" Overwrite="true" />
+
+		<ZipDirectory SourceDirectory="$(PackageDir)" DestinationFile="$(PackageFile)" Overwrite="true" />
+		<Message Importance="high" Text="Packaged $(Product) $(Version) into $(PackageFile)" />
+	</Target>
+
+
+	<!--
+		Visual Studio's run options, from Properties/launchSettings.json. It builds the mod before running one, and that build does the option's work,
+		so messages and errors show up in its Output window and Error List. The program it starts afterwards does nothing.
+	-->
+	<Target Name="FindRunOption" AfterTargets="Build" Condition="'$(IsImplicitlyTriggeredBuild)' == 'true'">
+		<PropertyGroup>
+			<RunOption>$(ActiveDebugProfile)</RunOption>
+			<RunOption Condition="'$(RunOption)' == ''">Install</RunOption>
+		</PropertyGroup>
+	</Target>
+
+	<Target Name="RunInstall" AfterTargets="FindRunOption" DependsOnTargets="Install" Condition="'$(RunOption)' == 'Install'" />
+	<Target Name="RunPlay" AfterTargets="FindRunOption" DependsOnTargets="Play" Condition="'$(RunOption)' == 'Install and Play'" />
+	<Target Name="RunPackage" AfterTargets="FindRunOption" DependsOnTargets="Package" Condition="'$(RunOption)' == 'Package for Thunderstore'" />
+</Project>

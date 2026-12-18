@@ -1,0 +1,16 @@
+{
+    "profiles": {
+        "Install": {
+            "commandName": "Executable",
+            "executablePath": "rundll32.exe"
+        },
+        "Install and Play": {
+            "commandName": "Executable",
+            "executablePath": "rundll32.exe"
+        },
+        "Package for Thunderstore": {
+            "commandName": "Executable",
+            "executablePath": "rundll32.exe"
+        }
+    }
+}
